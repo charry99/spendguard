@@ -1,0 +1,10 @@
+# Rust's output directory
+target
+
+# Local settings
+.soroban
+.stellar
+
+# Never commit keys or local deployment state
+*.toml.bak
+.env

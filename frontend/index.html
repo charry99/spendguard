@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpendGuard — spending limits for AI agents on Stellar</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0f14; --card:#131a22; --line:#243040; --text:#e8eef4; --muted:#9db0c0; --accent:#5eead4; --bad:#fca5a5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:860px; margin:0 auto; padding:40px 20px 64px; }
+  h1 { font-size:2.2rem; margin:0 0 8px; }
+  h2 { margin-top:36px; }
+  p, li { color:var(--muted); line-height:1.6; }
+  .tag { color:var(--accent); font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-top:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; }
+  .k { color:var(--muted); font-size:.82rem; text-transform:uppercase; letter-spacing:.06em; }
+  .v { font-size:1.35rem; font-weight:700; margin-top:4px; word-break:break-all; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.82rem; word-break:break-all; }
+  a { color:var(--accent); }
+  .err { color:var(--bad); }
+  .bar { height:10px; background:#1c2733; border-radius:99px; overflow:hidden; margin-top:10px; }
+  .bar > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
+  code { background:#1c2733; padding:2px 6px; border-radius:6px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="tag">Stellar testnet prototype</p>
+  <h1>SpendGuard</h1>
+  <p>Spending limits for AI agents, enforced by a Soroban contract — not by a
+  prompt the agent can talk its way past. An owner funds a vault and sets a
+  policy: a daily XLM limit, an expiry, and an optional allowlist of
+  destinations. The agent can pay only inside that policy. Over-limit,
+  expired, paused, or non-allowlisted payments are rejected by the contract
+  itself.</p>
+
+  <div class="card">
+    <div class="k">Live policy from the deployed testnet contract</div>
+    <div id="status"><p>Loading live policy from Stellar testnet RPC…</p></div>
+    <div id="policy" hidden>
+      <div class="grid" style="margin-top:14px">
+        <div><div class="k">Daily limit</div><div class="v" id="limit">–</div></div>
+        <div><div class="k">Spent today</div><div class="v" id="spent">–</div></div>
+        <div><div class="k">Remaining today</div><div class="v" id="remaining">–</div></div>
+        <div><div class="k">State</div><div class="v" id="paused">–</div></div>
+      </div>
+      <div class="bar"><div id="barfill"></div></div>
+      <p class="mono" id="meta"></p>
+    </div>
+    <p class="mono">Contract: <a id="contract-link" target="_blank" rel="noopener"></a></p>
+  </div>
+
+  <h2>How it works</h2>
+  <ol>
+    <li>Owner deploys SpendGuard with the agent address, a daily limit in
+    stroops, and an expiry ledger.</li>
+    <li>Owner funds the vault with a normal testnet XLM payment to the
+    contract address. There is no deposit function to trust.</li>
+    <li>The agent calls <code>request_spend(dest, amount)</code>. The contract
+    checks pause, expiry, allowlist, and remaining allowance, then transfers
+    or returns a typed error and moves nothing.</li>
+    <li>Owner can <code>pause()</code> instantly, change the policy, or edit
+    the allowlist. The agent cannot raise its own limit.</li>
+  </ol>
+
+  <h2>Honest limits</h2>
+  <ul>
+    <li>Testnet prototype. Not audited. Do not use with real funds.</li>
+    <li>One asset in v1: native XLM through its Stellar Asset Contract.</li>
+    <li>The daily window is a ledger approximation (17,280 ledgers at ~5s),
+    not a calendar day.</li>
+    <li>No users, revenue, or mainnet deployment is claimed.</li>
+  </ul>
+</main>
+<script type="module">
+import * as StellarSdk from "https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17/+esm";
+
+// Filled in after testnet deployment. Public identifiers only, no secrets.
+const CONTRACT_ID = "CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7";
+const RPC_URL = "https://soroban-testnet.stellar.org";
+const NETWORK_PASSPHRASE = StellarSdk.Networks.TESTNET;
+// Any funded testnet account can be the simulation source; simulation
+// never signs or submits anything.
+const SIM_SOURCE = "GACB3IT3MXGVJGBKESWO5UDLOYCQFRKOZRQF5BXRHVAD7CQKO6U6VAO4";
+
+const link = document.getElementById("contract-link");
+link.textContent = CONTRACT_ID;
+link.href = "https://stellar.expert/explorer/testnet/contract/" + CONTRACT_ID;
+
+const xlm = (stroops) => (Number(stroops) / 10_000_000).toLocaleString(undefined, { maximumFractionDigits: 7 }) + " XLM";
+
+async function loadPolicy() {
+  const status = document.getElementById("status");
+  try {
+    // Simulation only: nothing is signed or submitted, so the source
+    // account sequence does not need to be real.
+    const source = new StellarSdk.Account(SIM_SOURCE, "0");
+    const contract = new StellarSdk.Contract(CONTRACT_ID);
+    const tx = new StellarSdk.TransactionBuilder(source, { fee: "100", networkPassphrase: NETWORK_PASSPHRASE })
+      .addOperation(contract.call("get_policy"))
+      .setTimeout(30)
+      .build();
+    const res = await fetch(RPC_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "simulateTransaction", params: { transaction: tx.toXDR() } }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message || "RPC error");
+    if (data.result.error) throw new Error(data.result.error);
+    const policy = StellarSdk.scValToNative(
+      StellarSdk.xdr.ScVal.fromXDR(data.result.results[0].xdr, "base64"));
+    document.getElementById("limit").textContent = xlm(policy.daily_limit);
+    document.getElementById("spent").textContent = xlm(policy.spent_today);
+    document.getElementById("remaining").textContent = xlm(policy.remaining_today);
+    document.getElementById("paused").textContent = policy.paused ? "Paused" : "Active";
+    const pct = policy.daily_limit > 0n ? Number((policy.spent_today * 100n) / policy.daily_limit) : 0;
+    document.getElementById("barfill").style.width = Math.min(100, pct) + "%";
+    document.getElementById("meta").textContent =
+      "owner " + policy.owner + " · agent " + policy.agent +
+      " · expiry ledger " + policy.expiry_ledger +
+      " · allowlist entries " + policy.allowlist_count +
+      " · window start ledger " + policy.window_start_ledger;
+    status.hidden = true;
+    document.getElementById("policy").hidden = false;
+    return true;
+  } catch (e) {
+    // Real data only: on RPC failure show a clear no-data state.
+    status.innerHTML = '<p class="err">Live policy unavailable right now (testnet RPC error). No sample data is shown. ' +
+      String(e && e.message ? e.message : e) + "</p>";
+    return false;
+  }
+}
+// Testnet RPC can be flaky; retry a few times before showing no-data.
+(async () => {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ok = await loadPolicy();
+    if (ok) return;
+    if (attempt < 3) await new Promise(r => setTimeout(r, 2000 * attempt));
+  }
+})();
+</script>
+</body>
+</html>
