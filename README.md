@@ -91,7 +91,7 @@ stellar contract build
 by simulation; shows a clear no-data state if RPC fails, never sample data):
 
 ```sh
-python3 -m http.server 8000 --directory frontend
+python3 -m http.server 8000 --directory docs
 # open http://localhost:8000
 ```
 
@@ -166,7 +166,7 @@ so it holds even if the agent is prompt-injected.
 ```text
 contracts/spend-guard/src/lib.rs   contract
 contracts/spend-guard/src/test.rs  11 unit tests
-frontend/index.html                static live-policy dashboard
+docs/index.html                static live-policy dashboard
 scripts/agent-demo.sh              agent demo (allowed + blocked spend)
 ```
 
