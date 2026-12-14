@@ -21,6 +21,8 @@ All work in this repo was done inside the submission window.
 
 ## Live on Stellar testnet
 
+- **Dashboard:** https://charry99.github.io/spendguard/ (reads the live policy from testnet RPC)
+
 - **Contract:** `CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7`
   ([Stellar Expert](https://stellar.expert/explorer/testnet/contract/CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7))
 - **Owner:** `GACB3IT3MXGVJGBKESWO5UDLOYCQFRKOZRQF5BXRHVAD7CQKO6U6VAO4`
