@@ -280,6 +280,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "LifetimeLimit"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "500000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "Owner"
                           }
                         ]
@@ -304,6 +316,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "PerTxLimit"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "100000000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "SpentToday"
                           }
                         ]
@@ -322,6 +346,18 @@
                       },
                       "val": {
                         "address": "CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "TotalSpent"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "100000000"
                       }
                     },
                     {

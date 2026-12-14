@@ -6,9 +6,13 @@ Soroban smart contract that holds testnet XLM in a vault and enforces an
 owner-set policy on every payment the agent requests:
 
 - **Daily limit** in stroops, with an automatic window rollover
+- **Per-transaction cap** so one payment can never drain the day
+- **Lifetime cap** with total-spent tracking, so the vault has a hard end
 - **Expiry ledger** after which the agent can spend nothing
 - **Optional allowlist** of destination accounts (max 16)
 - **Pause switch** the owner can flip instantly
+- **Agent rotation** if the agent key is compromised
+- **Owner withdraw** to recover or shut down the vault
 
 The agent calls `request_spend(dest, amount)`. The contract checks the
 policy, then either transfers XLM and emits a `Spend` event, or returns a
@@ -23,27 +27,24 @@ All work in this repo was done inside the submission window.
 
 - **Dashboard:** https://charry99.github.io/spendguard/ (reads the live policy from testnet RPC)
 
-- **Contract:** `CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7`
-  ([Stellar Expert](https://stellar.expert/explorer/testnet/contract/CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7))
+- **Contract:** `CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP`
+  ([Stellar Expert](https://stellar.expert/explorer/testnet/contract/CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP))
 - **Owner:** `GACB3IT3MXGVJGBKESWO5UDLOYCQFRKOZRQF5BXRHVAD7CQKO6U6VAO4`
 - **Agent:** `GDBEVHA5ESVFRV4YEPLMEW5XH5GAGIOEMLABWT5AKRNPWQ3PYMTMDOUC`
 - **Allowlisted destination:** `GBDPDDEOD6WQO3JXCUYKP5ATJFKP7A3U2Z2WX4IZRLNFS3L37VUMNKIQ`
-- **Policy:** 5 XLM/day limit, expiry ledger 6,800,000, vault funded with
-  100 test XLM, allowlist has 1 entry
+- **Policy (v2):** 5 XLM/day, 2 XLM per transaction, 50 XLM lifetime,
+  expiry ledger 6,800,000, vault funded with 100 test XLM, allowlist 1 entry
 - **Native XLM SAC (testnet):** `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
-- **WASM hash:** `4770521de38515eb0c8f56c04b1a29f62d8c405fbb4c0c250dd02b0b24b56071` (8,107 bytes)
+- **WASM hash (v2):** `6e035474136b7be32d3c60c071c0b06f0a4177ffe8b64c5e4cc96f642ee55343`
 
 ### Transaction evidence (testnet)
 
 | Step | Transaction |
 | --- | --- |
-| Upload WASM | [`83abe903…de20fa`](https://stellar.expert/explorer/testnet/tx/83abe903916e389933a6fb65e69cf6e9da34c22786875950ae90334987de20fa) |
-| Deploy contract | [`7c863040…d317`](https://stellar.expert/explorer/testnet/tx/7c863040447c4abee3805e1e33651128670aae136cc8128ae8e22d37cd38d317) |
-| Fund vault with 100 XLM | [`6174199b…d9f81`](https://stellar.expert/explorer/testnet/tx/6174199b16156ff9ea0989cc45e6dc268aa2758d78a9439d3b7abe0e166d9f81) |
-| Owner adds destination to allowlist | [`775e9c94…df9d`](https://stellar.expert/explorer/testnet/tx/775e9c94d8b3632f9f31ffacbafcd475d1c71b10f3886bf6c1f1dde383c4df9d) |
-| Agent spends 1 XLM inside policy (remaining: 4 XLM) | [`8486b28b…890f`](https://stellar.expert/explorer/testnet/tx/8486b28b3a79b870565f82d2934797ab41c76dfbd6ea68deca6f7703958b890f) |
-| Owner pauses vault | [`b778e19f…94b0`](https://stellar.expert/explorer/testnet/tx/b778e19f79ba5d3f557aa57ab9f67e648349bfdf73d093fe33f5d94198fc94b0) |
-| Owner resumes vault | [`c2700ec0…a3c3`](https://stellar.expert/explorer/testnet/tx/c2700ec02e84e2fcb514320aa1e0cd5fffea84114d45ba54665ac901b049c6a3) |
+| Deploy v2 vault | [`030e8c13…318933`](https://stellar.expert/explorer/testnet/tx/030e8c137a976f73ef3f552f48d878c31ff2d5e4c6b43f9e132da35be4318933) |
+| Fund vault with 100 XLM | [`250e5ae2…e056`](https://stellar.expert/explorer/testnet/tx/250e5ae2ca4eae4edf492ec6a2417d4e0e8ff569973fdebb54c637df5cebe056) |
+| Owner adds destination to allowlist | [`06e9d04a…0379`](https://stellar.expert/explorer/testnet/tx/06e9d04a826581fe08456cd41c0796f5e62f676bee79e969f2555e7646a50379) |
+| Agent spends 1 XLM inside policy (remaining: 4 XLM) | [`b59f0f8a…43bb`](https://stellar.expert/explorer/testnet/tx/b59f0f8a4c2ef912756b8617819d026b98105ba1ce697283ec812b4282e643bb) |
 
 Blocked attempts, reproduced live against the deployed contract (the Stellar
 CLI simulates first, so a rejected spend is never submitted and no fee is
@@ -51,8 +52,8 @@ paid — that is the guardrail working, and anyone can re-run these):
 
 ```text
 $ stellar contract invoke --id spend_guard --source-account spendguard-agent \
-    --network testnet -- request_spend --caller <AGENT> --dest <DEST> --amount 1000000000
-❌ error: transaction simulation failed: HostError: Error(Contract, #3)   # OverDailyLimit
+    --network testnet -- request_spend --caller <AGENT> --dest <DEST> --amount 30000000
+❌ error: transaction simulation failed: HostError: Error(Contract, #10)  # OverPerTxLimit (2 XLM cap)
 
 # while paused, even a 1 XLM spend:
 ❌ error: transaction simulation failed: HostError: Error(Contract, #1)   # Paused
@@ -71,12 +72,13 @@ Stellar CLI config and must never be committed.
 beyond any local identity):
 
 ```sh
-stellar contract invoke --id CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7 \
+stellar contract invoke --id CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP \
   --network testnet --source-account <any-testnet-identity> -- get_policy
 ```
 
-**Run the tests** (11 tests: inside/over limit, crossing spend, pause,
-expiry, allowlist, non-agent, non-owner, window reset, invalid inputs):
+**Run the tests** (16 tests: inside/over daily limit, crossing spend, pause,
+expiry, allowlist, non-agent, non-owner, window reset, invalid inputs,
+per-tx cap, lifetime cap, owner withdraw, agent rotation, vault balance):
 
 ```sh
 cargo test
@@ -115,7 +117,8 @@ stellar contract deploy \
   --source-account spendguard-owner --network testnet --alias spend_guard -- \
   --owner <OWNER_G...> --agent <AGENT_G...> \
   --token CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC \
-  --daily_limit 50000000 --expiry_ledger <current_ledger + 518400>
+  --daily_limit 50000000 --expiry_ledger <current_ledger + 518400> \
+  --per_tx_limit 20000000 --lifetime_limit 500000000
 # fund the vault: normal XLM payment to the contract address, e.g. via the SAC
 stellar contract invoke --id CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC \
   --source-account spendguard-owner --network testnet -- \
@@ -129,8 +132,10 @@ typed errors, an event on every state change.
 
 | Function | Who | What |
 | --- | --- | --- |
-| `__constructor(owner, agent, token, daily_limit, expiry_ledger)` | deployer | Create vault |
-| `set_policy(caller, daily_limit, expiry_ledger)` | owner | Change limit/expiry |
+| `__constructor(owner, agent, token, daily_limit, expiry_ledger, per_tx_limit, lifetime_limit)` | deployer | Create vault |
+| `set_policy(caller, daily_limit, expiry_ledger, per_tx_limit, lifetime_limit)` | owner | Change caps/expiry |
+| `rotate_agent(caller, new_agent)` | owner | Replace compromised agent |
+| `withdraw(caller, amount)` | owner | Recover vault funds |
 | `set_allowlist(caller, dest, allowed)` | owner | Edit allowlist (empty = any dest) |
 | `pause(caller)` / `resume(caller)` | owner | Block / allow all spends |
 | `request_spend(caller, dest, amount) -> remaining` | agent | Pay inside policy or typed error |
@@ -167,7 +172,7 @@ so it holds even if the agent is prompt-injected.
 
 ```text
 contracts/spend-guard/src/lib.rs   contract
-contracts/spend-guard/src/test.rs  11 unit tests
+contracts/spend-guard/src/test.rs  16 unit tests
 docs/index.html                static live-policy dashboard
 scripts/agent-demo.sh              agent demo (allowed + blocked spend)
 ```

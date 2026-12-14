@@ -30,7 +30,7 @@ fn setup() -> Fixture {
     let issuer = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(issuer);
     let token_addr = sac.address();
-    let vault = env.register(SpendGuard, (&owner, &agent, &token_addr, &LIMIT, &EXPIRY));
+    let vault = env.register(SpendGuard, (&owner, &agent, &token_addr, &LIMIT, &EXPIRY, &(10 * XLM), &(50 * XLM)));
     // Fund the vault with 100 test XLM, as an owner payment would.
     token::StellarAssetClient::new(&env, &token_addr).mint(&vault, &(100 * XLM));
     let client = SpendGuardClient::new(&env, &vault);
@@ -139,7 +139,7 @@ fn non_owner_cannot_change_policy_pause_or_allowlist() {
     let f = setup();
     let stranger = Address::generate(&f.env);
     assert_eq!(
-        f.client.try_set_policy(&stranger, &XLM, &EXPIRY),
+        f.client.try_set_policy(&stranger, &XLM, &EXPIRY, &(10 * XLM), &(50 * XLM)),
         Err(Ok(Error::NotOwner))
     );
     assert_eq!(f.client.try_pause(&stranger), Err(Ok(Error::NotOwner)));
@@ -149,7 +149,7 @@ fn non_owner_cannot_change_policy_pause_or_allowlist() {
     );
     // The agent cannot raise its own limit.
     assert_eq!(
-        f.client.try_set_policy(&f.agent, &(1_000 * XLM), &EXPIRY),
+        f.client.try_set_policy(&f.agent, &(1_000 * XLM), &EXPIRY, &(10 * XLM), &(50 * XLM)),
         Err(Ok(Error::NotOwner))
     );
 }
@@ -182,7 +182,7 @@ fn invalid_amounts_and_limits_are_rejected() {
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        f.client.try_set_policy(&f.owner, &0, &EXPIRY),
+        f.client.try_set_policy(&f.owner, &0, &EXPIRY, &(10 * XLM), &(50 * XLM)),
         Err(Ok(Error::InvalidLimit))
     );
 }
@@ -191,10 +191,57 @@ fn invalid_amounts_and_limits_are_rejected() {
 fn owner_can_raise_limit_and_extend_expiry() {
     let f = setup();
     f.client
-        .set_policy(&f.owner, &(10 * XLM), &(EXPIRY + 50_000));
+        .set_policy(&f.owner, &(10 * XLM), &(EXPIRY + 50_000), &(10 * XLM), &(50 * XLM));
     let p = f.client.get_policy();
     assert_eq!(p.daily_limit, 10 * XLM);
     assert_eq!(p.expiry_ledger, EXPIRY + 50_000);
     f.client.request_spend(&f.agent, &f.dest, &(9 * XLM));
     assert_eq!(balance(&f, &f.dest), 9 * XLM);
+}
+
+#[test]
+fn per_tx_cap_blocks_large_single_spend() {
+    let f = setup();
+    f.client.set_policy(&f.owner, &LIMIT, &EXPIRY, &(2 * XLM), &(50 * XLM));
+    assert_eq!(f.client.try_request_spend(&f.agent, &f.dest, &(3 * XLM)), Err(Ok(Error::OverPerTxLimit)));
+    f.client.request_spend(&f.agent, &f.dest, &(2 * XLM));
+    assert_eq!(balance(&f, &f.dest), 2 * XLM);
+}
+
+#[test]
+fn lifetime_cap_blocks_after_total_reached() {
+    let f = setup();
+    f.client.set_policy(&f.owner, &(10 * XLM), &EXPIRY, &(10 * XLM), &(3 * XLM));
+    f.client.request_spend(&f.agent, &f.dest, &(3 * XLM));
+    let p = f.client.get_policy();
+    assert_eq!(p.total_spent, 3 * XLM);
+    assert_eq!(p.lifetime_remaining, 0);
+    assert_eq!(f.client.try_request_spend(&f.agent, &f.dest, &XLM), Err(Ok(Error::OverLifetimeLimit)));
+}
+
+#[test]
+fn owner_withdraw_recovers_funds_agent_cannot() {
+    let f = setup();
+    assert_eq!(f.client.try_withdraw(&f.agent, &XLM), Err(Ok(Error::NotOwner)));
+    f.client.withdraw(&f.owner, &(40 * XLM));
+    assert_eq!(balance(&f, &f.owner), 40 * XLM);
+    assert_eq!(balance(&f, &f.vault), 60 * XLM);
+    assert_eq!(f.client.try_withdraw(&f.owner, &(61 * XLM)), Err(Ok(Error::InsufficientVaultBalance)));
+}
+
+#[test]
+fn rotate_agent_revokes_old_agent() {
+    let f = setup();
+    let new_agent = Address::generate(&f.env);
+    f.client.rotate_agent(&f.owner, &new_agent);
+    assert_eq!(f.client.try_request_spend(&f.agent, &f.dest, &XLM), Err(Ok(Error::NotAgent)));
+    f.client.request_spend(&new_agent, &f.dest, &XLM);
+    assert_eq!(balance(&f, &f.dest), XLM);
+}
+
+#[test]
+fn spend_above_vault_balance_is_typed_error() {
+    let f = setup();
+    f.client.withdraw(&f.owner, &(99 * XLM));
+    assert_eq!(f.client.try_request_spend(&f.agent, &f.dest, &(2 * XLM)), Err(Ok(Error::InsufficientVaultBalance)));
 }

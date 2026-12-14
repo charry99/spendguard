@@ -39,6 +39,9 @@ pub enum Error {
     InvalidAmount = 7,
     InvalidLimit = 8,
     AllowlistFull = 9,
+    OverPerTxLimit = 10,
+    OverLifetimeLimit = 11,
+    InsufficientVaultBalance = 12,
 }
 
 #[contracttype]
@@ -54,6 +57,9 @@ pub enum DataKey {
     Paused,
     Allowlist(Address),
     AllowlistCount,
+    PerTxLimit,
+    LifetimeLimit,
+    TotalSpent,
 }
 
 /// Read-only policy view returned to frontends and the agent.
@@ -70,6 +76,10 @@ pub struct Policy {
     pub expiry_ledger: u32,
     pub paused: bool,
     pub allowlist_count: u32,
+    pub per_tx_limit: i128,
+    pub lifetime_limit: i128,
+    pub total_spent: i128,
+    pub lifetime_remaining: i128,
 }
 
 #[contractevent]
@@ -98,6 +108,16 @@ pub struct PauseChanged {
     pub paused: bool,
 }
 
+#[contractevent]
+pub struct AgentRotated {
+    pub new_agent: Address,
+}
+
+#[contractevent]
+pub struct Withdrawn {
+    pub amount: i128,
+}
+
 #[contract]
 pub struct SpendGuard;
 
@@ -113,9 +133,11 @@ impl SpendGuard {
         token: Address,
         daily_limit: i128,
         expiry_ledger: u32,
+        per_tx_limit: i128,
+        lifetime_limit: i128,
     ) {
-        if daily_limit <= 0 {
-            panic!("daily_limit must be positive");
+        if daily_limit <= 0 || per_tx_limit <= 0 || lifetime_limit <= 0 {
+            panic!("limits must be positive");
         }
         let s = env.storage().instance();
         s.set(&DataKey::Owner, &owner);
@@ -127,6 +149,9 @@ impl SpendGuard {
         s.set(&DataKey::ExpiryLedger, &expiry_ledger);
         s.set(&DataKey::Paused, &false);
         s.set(&DataKey::AllowlistCount, &0u32);
+        s.set(&DataKey::PerTxLimit, &per_tx_limit);
+        s.set(&DataKey::LifetimeLimit, &lifetime_limit);
+        s.set(&DataKey::TotalSpent, &0i128);
         bump_ttl(&env);
     }
 
@@ -138,14 +163,18 @@ impl SpendGuard {
         caller: Address,
         daily_limit: i128,
         expiry_ledger: u32,
+        per_tx_limit: i128,
+        lifetime_limit: i128,
     ) -> Result<(), Error> {
         require_owner(&env, &caller)?;
-        if daily_limit <= 0 {
+        if daily_limit <= 0 || per_tx_limit <= 0 || lifetime_limit <= 0 {
             return Err(Error::InvalidLimit);
         }
         let s = env.storage().instance();
         s.set(&DataKey::DailyLimit, &daily_limit);
         s.set(&DataKey::ExpiryLedger, &expiry_ledger);
+        s.set(&DataKey::PerTxLimit, &per_tx_limit);
+        s.set(&DataKey::LifetimeLimit, &lifetime_limit);
         bump_ttl(&env);
         PolicyChanged {
             daily_limit,
@@ -204,6 +233,34 @@ impl SpendGuard {
         Ok(())
     }
 
+    /// Owner only: rotate the agent address (compromised agent recovery).
+    pub fn rotate_agent(env: Env, caller: Address, new_agent: Address) -> Result<(), Error> {
+        require_owner(&env, &caller)?;
+        env.storage().instance().set(&DataKey::Agent, &new_agent);
+        bump_ttl(&env);
+        AgentRotated { new_agent }.publish(&env);
+        Ok(())
+    }
+
+    /// Owner only: withdraw vault funds back to the owner (recovery / shutdown).
+    pub fn withdraw(env: Env, caller: Address, amount: i128) -> Result<(), Error> {
+        require_owner(&env, &caller)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let s = env.storage().instance();
+        let token_addr: Address = s.get(&DataKey::Token).unwrap();
+        let client = token::Client::new(&env, &token_addr);
+        if client.balance(&env.current_contract_address()) < amount {
+            return Err(Error::InsufficientVaultBalance);
+        }
+        let owner: Address = s.get(&DataKey::Owner).unwrap();
+        client.transfer(&env.current_contract_address(), &owner, &amount);
+        bump_ttl(&env);
+        Withdrawn { amount }.publish(&env);
+        Ok(())
+    }
+
     /// Agent only: request a payment of `amount` stroops to `dest`.
     /// Checks, in order: caller is the agent, not paused, not expired,
     /// amount positive, destination allowlisted (when an allowlist exists),
@@ -234,6 +291,15 @@ impl SpendGuard {
         if amount <= 0 {
             return Err(Error::InvalidAmount);
         }
+        let per_tx: i128 = s.get(&DataKey::PerTxLimit).unwrap_or(i128::MAX);
+        if amount > per_tx {
+            return Err(Error::OverPerTxLimit);
+        }
+        let total_spent: i128 = s.get(&DataKey::TotalSpent).unwrap_or(0);
+        let lifetime: i128 = s.get(&DataKey::LifetimeLimit).unwrap_or(i128::MAX);
+        if total_spent.saturating_add(amount) > lifetime {
+            return Err(Error::OverLifetimeLimit);
+        }
         let allowlist_count: u32 = s.get(&DataKey::AllowlistCount).unwrap_or(0);
         if allowlist_count > 0 {
             let allowed: bool = s.get(&DataKey::Allowlist(dest.clone())).unwrap_or(false);
@@ -253,13 +319,18 @@ impl SpendGuard {
             return Err(Error::OverDailyLimit);
         }
         let token_addr: Address = s.get(&DataKey::Token).unwrap();
-        token::Client::new(&env, &token_addr).transfer(
+        let token_client = token::Client::new(&env, &token_addr);
+        if token_client.balance(&env.current_contract_address()) < amount {
+            return Err(Error::InsufficientVaultBalance);
+        }
+        token_client.transfer(
             &env.current_contract_address(),
             &dest,
             &amount,
         );
         spent += amount;
         s.set(&DataKey::SpentToday, &spent);
+        s.set(&DataKey::TotalSpent, &(total_spent + amount));
         bump_ttl(&env);
         let remaining = limit - spent;
         Spend {
@@ -294,6 +365,14 @@ impl SpendGuard {
             expiry_ledger: s.get(&DataKey::ExpiryLedger).unwrap_or(0),
             paused: s.get(&DataKey::Paused).unwrap_or(false),
             allowlist_count: s.get(&DataKey::AllowlistCount).unwrap_or(0),
+            per_tx_limit: s.get(&DataKey::PerTxLimit).unwrap_or(0),
+            lifetime_limit: s.get(&DataKey::LifetimeLimit).unwrap_or(0),
+            total_spent: s.get(&DataKey::TotalSpent).unwrap_or(0),
+            lifetime_remaining: {
+                let lt: i128 = s.get(&DataKey::LifetimeLimit).unwrap_or(0);
+                let ts: i128 = s.get(&DataKey::TotalSpent).unwrap_or(0);
+                if lt > ts { lt - ts } else { 0 }
+            },
         }
     }
 

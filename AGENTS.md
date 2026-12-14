@@ -60,8 +60,8 @@ The sample `hello_world` contract exposes `hello(to: String) -> Vec<String>`. Re
 ## SpendGuard specifics
 
 - Contract: `contracts/spend-guard/` (package `spend-guard`, soroban-sdk 30).
-- Testnet contract ID: `CCVPO52E62AQCD3YRW2CMMQ4PJZZDJIHGLZYYWPVBY3GRUPUJ2FO7WF7`.
-- How to run: see README "How to run". Tests: `cargo test` (11 tests).
+- Testnet contract ID: `CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP` (v2).
+- How to run: see README "How to run". Tests: `cargo test` (16 tests).
   Dashboard: `python3 -m http.server 8000 --directory docs`.
 - Never commit Stellar secret keys; identities live in `~/.config/stellar`.
 - Blocked spends fail in CLI simulation with typed contract errors
