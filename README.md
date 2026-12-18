@@ -25,7 +25,7 @@ All work in this repo was done inside the submission window.
 
 ## Live on Stellar testnet
 
-- **Dashboard:** https://charry99.github.io/spendguard/ (reads the live policy from testnet RPC)
+- **Dashboard:** https://charry99.github.io/spendguard/ — *The Vault Observatory*: an orbital ring showing today's remaining allowance, five live policy gates, window/expiry countdowns, and an **Attack Theatre** that runs four drain attempts (prompt-injection drain, slow drip, wrong destination, hypothetical pause) against the real live policy, plus a spend checker. Read-only; reads the live policy from testnet RPC, shows a clear no-data state if RPC fails, never sample data.
 
 - **Contract:** `CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP`
   ([Stellar Expert](https://stellar.expert/explorer/testnet/contract/CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJD2BQP))
@@ -76,7 +76,7 @@ stellar contract invoke --id CA3S32YP3KYTSBWH5PLUDSXWWCDUYGNMYDSNECTUKR5DR4N3YAJ
   --network testnet --source-account <any-testnet-identity> -- get_policy
 ```
 
-**Run the tests** (16 tests: inside/over daily limit, crossing spend, pause,
+**Run the tests** (23 tests: inside/over daily limit, crossing spend, pause,
 expiry, allowlist, non-agent, non-owner, window reset, invalid inputs,
 per-tx cap, lifetime cap, owner withdraw, agent rotation, vault balance):
 
