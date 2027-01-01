@@ -245,3 +245,130 @@ fn spend_above_vault_balance_is_typed_error() {
     f.client.withdraw(&f.owner, &(99 * XLM));
     assert_eq!(f.client.try_request_spend(&f.agent, &f.dest, &(2 * XLM)), Err(Ok(Error::InsufficientVaultBalance)));
 }
+
+#[test]
+fn allowlist_full_duplicate_and_remove_non_member() {
+    let f = setup();
+    let mut first = f.dest.clone();
+    for i in 0..MAX_ALLOWLIST {
+        let d = Address::generate(&f.env);
+        if i == 0 {
+            first = d.clone();
+        }
+        f.client.set_allowlist(&f.owner, &d, &true);
+    }
+    assert_eq!(f.client.get_policy().allowlist_count, MAX_ALLOWLIST);
+    let extra = Address::generate(&f.env);
+    assert_eq!(
+        f.client.try_set_allowlist(&f.owner, &extra, &true),
+        Err(Ok(Error::AllowlistFull))
+    );
+    // Duplicate add / removing a non-member must not corrupt the count.
+    f.client.set_allowlist(&f.owner, &first, &true);
+    f.client.set_allowlist(&f.owner, &extra, &false);
+    assert_eq!(f.client.get_policy().allowlist_count, MAX_ALLOWLIST);
+}
+
+#[test]
+fn withdraw_invalid_amounts_and_non_owner_controls() {
+    let f = setup();
+    assert_eq!(f.client.try_withdraw(&f.owner, &0), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(f.client.try_withdraw(&f.owner, &-1), Err(Ok(Error::InvalidAmount)));
+    let stranger = Address::generate(&f.env);
+    assert_eq!(f.client.try_resume(&stranger), Err(Ok(Error::NotOwner)));
+    assert_eq!(
+        f.client.try_rotate_agent(&stranger, &stranger),
+        Err(Ok(Error::NotOwner))
+    );
+    // Pause/resume are idempotent for the owner.
+    f.client.resume(&f.owner);
+    f.client.pause(&f.owner);
+    f.client.pause(&f.owner);
+    assert!(f.client.get_policy().paused);
+    f.client.resume(&f.owner);
+    assert!(!f.client.get_policy().paused);
+}
+
+#[test]
+fn expiry_boundary_is_inclusive() {
+    let f = setup();
+    f.env.ledger().with_mut(|li| li.sequence_number = EXPIRY);
+    f.client.request_spend(&f.agent, &f.dest, &XLM);
+    f.env.ledger().with_mut(|li| li.sequence_number = EXPIRY + 1);
+    assert_eq!(
+        f.client.try_request_spend(&f.agent, &f.dest, &XLM),
+        Err(Ok(Error::Expired))
+    );
+}
+
+#[test]
+fn set_policy_rejects_invalid_per_tx_and_lifetime() {
+    let f = setup();
+    assert_eq!(
+        f.client.try_set_policy(&f.owner, &LIMIT, &EXPIRY, &0, &(50 * XLM)),
+        Err(Ok(Error::InvalidLimit))
+    );
+    assert_eq!(
+        f.client.try_set_policy(&f.owner, &LIMIT, &EXPIRY, &(10 * XLM), &-1),
+        Err(Ok(Error::InvalidLimit))
+    );
+    // Failed updates leave the live policy untouched.
+    let p = f.client.get_policy();
+    assert_eq!(p.per_tx_limit, 10 * XLM);
+    assert_eq!(p.lifetime_limit, 50 * XLM);
+}
+
+#[test]
+fn lowering_daily_below_spent_blocks_until_window_reset() {
+    let f = setup();
+    f.client.request_spend(&f.agent, &f.dest, &(4 * XLM));
+    f.client.set_policy(&f.owner, &(2 * XLM), &EXPIRY, &(10 * XLM), &(50 * XLM));
+    let p = f.client.get_policy();
+    assert_eq!(p.spent_today, 4 * XLM);
+    assert_eq!(p.remaining_today, 0);
+    assert_eq!(
+        f.client.try_request_spend(&f.agent, &f.dest, &1),
+        Err(Ok(Error::OverDailyLimit))
+    );
+    f.env
+        .ledger()
+        .with_mut(|li| li.sequence_number = START_LEDGER + LEDGERS_PER_DAY);
+    f.client.request_spend(&f.agent, &f.dest, &(2 * XLM));
+    // Lifetime total survives the window reset.
+    assert_eq!(f.client.get_policy().total_spent, 6 * XLM);
+}
+
+#[test]
+fn exact_cap_boundaries_and_huge_amount() {
+    let f = setup();
+    f.client.set_policy(&f.owner, &(5 * XLM), &EXPIRY, &(5 * XLM), &(5 * XLM));
+    assert_eq!(
+        f.client.try_request_spend(&f.agent, &f.dest, &i128::MAX),
+        Err(Ok(Error::OverPerTxLimit))
+    );
+    // Exactly daily == per-tx == lifetime succeeds, then lifetime blocks.
+    assert_eq!(f.client.request_spend(&f.agent, &f.dest, &(5 * XLM)), 0);
+    f.env
+        .ledger()
+        .with_mut(|li| li.sequence_number = START_LEDGER + LEDGERS_PER_DAY);
+    assert_eq!(
+        f.client.try_request_spend(&f.agent, &f.dest, &1),
+        Err(Ok(Error::OverLifetimeLimit))
+    );
+}
+
+#[test]
+fn multi_day_jump_resets_once_and_rotation_keeps_totals() {
+    let f = setup();
+    f.client.request_spend(&f.agent, &f.dest, &LIMIT);
+    f.env.ledger().with_mut(|li| {
+        li.sequence_number = START_LEDGER + LEDGERS_PER_DAY * 5
+    });
+    assert_eq!(f.client.get_policy().spent_today, 0);
+    let new_agent = Address::generate(&f.env);
+    f.client.rotate_agent(&f.owner, &new_agent);
+    f.client.request_spend(&new_agent, &f.dest, &XLM);
+    let p = f.client.get_policy();
+    assert_eq!(p.agent, new_agent);
+    assert_eq!(p.total_spent, LIMIT + XLM);
+}
